@@ -35,12 +35,11 @@ public class ConsoleRedirector : IDisposable
         _writer?.Dispose();
     }
 
-    public static void RegisterThread(Thread thread, string name) => _threadNames.AddOrUpdate(thread.ManagedThreadId, name, (_, _) => name);
+    public static void RegisterThread(Thread thread, string name) =>
+        _threadNames.AddOrUpdate(thread.ManagedThreadId, name, (_, _) => name);
+
     public static void UnregisterThread(Thread thread) => _threadNames.TryRemove(thread.ManagedThreadId, out _);
 
-    /// <summary>
-    /// 获取精简且友好的调用位置信息
-    /// </summary>
     private static string GetCallerLocation()
     {
         try
@@ -55,22 +54,24 @@ public class ConsoleRedirector : IDisposable
                 if (declaringType == null) continue;
 
                 var typeName = declaringType.FullName ?? "";
-                if (typeName.Contains(nameof(ConsoleRedirector)) || typeName.StartsWith("System.") || typeName.StartsWith("Microsoft."))
+                if (typeName.Contains(nameof(ConsoleRedirector)) || typeName.StartsWith("System.") ||
+                    typeName.StartsWith("Microsoft."))
                     continue;
 
-                // --- 处理异步状态机 (Async/Await) ---
                 if (method.Name == "MoveNext" && typeof(IAsyncStateMachine).IsAssignableFrom(declaringType))
                 {
-                    // 尝试从状态机类型中找回原始方法
-                    var realMethod = declaringType.DeclaringType?.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
-                        .FirstOrDefault(m => m.GetCustomAttribute<AsyncStateMachineAttribute>()?.StateMachineType == declaringType);
+                    var realMethod = declaringType.DeclaringType?.GetMethods(BindingFlags.Public |
+                                                                             BindingFlags.NonPublic |
+                                                                             BindingFlags.Instance |
+                                                                             BindingFlags.Static)
+                        .FirstOrDefault(m =>
+                            m.GetCustomAttribute<AsyncStateMachineAttribute>()?.StateMachineType == declaringType);
 
                     if (realMethod != null)
                     {
                         return FormatName(realMethod.DeclaringType?.Name, realMethod.Name);
                     }
 
-                    // 如果没找到 Attribute，则从类名提取 (例如 <TestSingleIpAsync>d__9)
                     var rawName = declaringType.Name;
                     if (rawName.StartsWith("<") && rawName.Contains(">"))
                     {
@@ -79,26 +80,23 @@ public class ConsoleRedirector : IDisposable
                     }
                 }
 
-                // --- 处理普通方法 ---
                 return FormatName(declaringType.Name, method.Name);
             }
         }
-        catch { /* ignored */ }
+        catch
+        {
+        }
+
         return "Unknown";
     }
 
-    /// <summary>
-    /// 格式化名称：去除泛型后缀、清理乱码
-    /// </summary>
     private static string FormatName(string? className, string methodName)
     {
         if (string.IsNullOrEmpty(className)) className = "Global";
 
-        // 清理泛型反引号 (ConfigEntity`1 -> ConfigEntity)
         var backtickIndex = className.IndexOf('`');
         if (backtickIndex > 0) className = className.Substring(0, backtickIndex);
 
-        // 清理匿名方法的名称 (例如 <Main>b__0 -> Main)
         if (methodName.StartsWith("<") && methodName.Contains(">"))
         {
             methodName = methodName.Substring(1, methodName.IndexOf('>') - 1);
@@ -107,14 +105,10 @@ public class ConsoleRedirector : IDisposable
         return $"{className}.{methodName}";
     }
 
-    /// <summary>
-    /// 判断是否为错误信息（用于决定是否显示红色）
-    /// </summary>
     private static bool IsErrorMessage(string content)
     {
         if (string.IsNullOrEmpty(content)) return false;
-        
-        // 错误关键词列表（不区分大小写）
+
         var errorKeywords = new[]
         {
             "error",
@@ -126,7 +120,7 @@ public class ConsoleRedirector : IDisposable
             "stack trace",
             "   at "
         };
-        
+
         var lowerContent = content.ToLowerInvariant();
         return errorKeywords.Any(keyword => lowerContent.Contains(keyword));
     }
@@ -138,7 +132,7 @@ public class ConsoleRedirector : IDisposable
         private readonly TextWriter _consoleOutput;
         private readonly string _tsFormat;
         private readonly StringBuilder _lineBuffer = new();
-        private readonly object _consoleLock = new(); // 用于保护控制台颜色状态
+        private readonly object _consoleLock = new();
 
         public ThreadAwareTextWriter(TextWriter fileWriter, TextWriter consoleOutput, string tsFormat)
         {
@@ -172,6 +166,7 @@ public class ConsoleRedirector : IDisposable
                 WriteLine(value.Substring(0, value.Length - 1));
                 return;
             }
+
             Write(value);
             Write('\n');
         }
@@ -191,23 +186,20 @@ public class ConsoleRedirector : IDisposable
             var timestamp = DateTime.Now.ToString(_tsFormat);
             var caller = GetCallerLocation();
             var threadId = Thread.CurrentThread.ManagedThreadId;
-            
-            // 获取自定义线程名（如果有）
+
             _threadNames.TryGetValue(threadId, out var threadName);
             var threadDisplay = threadName != null ? $"{threadId}({threadName})" : threadId.ToString();
 
-            // 格式化日志行（不含颜色，用于文件）
-            var formattedLine = $"[{timestamp}][#{threadDisplay}][{caller}] {content}";
-            
-            // 判断是否为错误信息
+            var contentPrefix = content.StartsWith('[') ? "" : " ";
+
+            var formattedLine = $"[{timestamp}][#{threadDisplay}][{caller}]{contentPrefix}{content}";
+
             var isError = IsErrorMessage(content);
-            
-            // 带颜色的控制台输出（使用 Console API）
+
             lock (_consoleLock)
             {
                 try
                 {
-                    // 如果是错误信息，整体使用红色
                     if (isError)
                     {
                         Console.ForegroundColor = ConsoleColor.Red;
@@ -216,44 +208,39 @@ public class ConsoleRedirector : IDisposable
                     }
                     else
                     {
-                        // 正常信息：分段显示不同颜色
-                        // 时间戳 - 灰色
                         Console.ForegroundColor = ConsoleColor.DarkGray;
                         _consoleOutput.Write($"[{timestamp}]");
-                        
-                        // 线程ID - 青色
+
                         Console.ForegroundColor = ConsoleColor.Cyan;
                         _consoleOutput.Write($"[#{threadDisplay}]");
-                        
-                        // 调用位置 - 黄色
+
                         Console.ForegroundColor = ConsoleColor.Yellow;
                         _consoleOutput.Write($"[{caller}]");
-                        
-                        // 消息内容 - 白色
+
                         Console.ForegroundColor = ConsoleColor.White;
-                        _consoleOutput.Write($" {content}");
-                        
-                        // 换行
+                        _consoleOutput.Write($"{contentPrefix}{content}");
+
                         _consoleOutput.WriteLine();
-                        
-                        // 重置颜色
+
                         Console.ResetColor();
                     }
                 }
                 catch
                 {
-                    // 如果颜色设置失败（例如输出被重定向），回退到无颜色输出
                     _consoleOutput.WriteLine(formattedLine);
                 }
             }
-            
-            // 写入文件（无颜色）
+
             _fileWriter.WriteLine(formattedLine);
         }
 
         public override void Flush()
         {
-            lock (_lock) { if (_lineBuffer.Length > 0) FlushBuffer(); }
+            lock (_lock)
+            {
+                if (_lineBuffer.Length > 0) FlushBuffer();
+            }
+
             _fileWriter.Flush();
         }
 
