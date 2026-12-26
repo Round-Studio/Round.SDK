@@ -70,13 +70,17 @@ public class ConfigEntity<T> where T : new()
     {
         if (!File.Exists(Path))
         {
-            var directory = System.IO.Path.GetDirectoryName(Path);
-            if (!string.IsNullOrEmpty(directory))
-                Directory.CreateDirectory(directory);
             if (IsSave)
+            {
+                var directory = System.IO.Path.GetDirectoryName(Path);
+                if (!string.IsNullOrEmpty(directory))
+                    Directory.CreateDirectory(directory);
                 Save();
+            }
             else
+            {
                 Data = new T();
+            }
             return;
         }
 
